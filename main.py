@@ -1,8 +1,9 @@
 import asyncio
 import os
 import aiohttp
-
-# Настройки берутся из переменных окружения на VPS
+from aiohttp import ClientTimeout
+from dotenv import load_dotenv
+load_dotenv()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "TOKEN_NOT_SET")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "CHAT_ID_NOT_SET")
 URLS_FILE = os.path.join(os.path.dirname(__file__), "urls.txt")
@@ -12,7 +13,8 @@ async def check_url(session: aiohttp.ClientSession, url: str) -> str:
     """Проверяет доступность одной ссылки."""
     try:
         # timeout 10 секунд, чтобы скрипт не завис намертво
-        async with session.get(url, timeout=10) as response:
+        timeout = ClientTimeout(total=10)
+        async with session.get(url, timeout=timeout) as response:
             if response.status == 200:
                 return f"✅ {url}: 200"
             return f"❌ {url}: {response.status}"
