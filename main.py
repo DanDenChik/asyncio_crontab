@@ -1,0 +1,63 @@
+import asyncio
+import os
+import aiohttp
+
+# Настройки берутся из переменных окружения на VPS
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "TOKEN_NOT_SET")
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "CHAT_ID_NOT_SET")
+URLS_FILE = os.path.join(os.path.dirname(__file__), "urls.txt")
+
+
+async def check_url(session: aiohttp.ClientSession, url: str) -> str:
+    """Проверяет доступность одной ссылки."""
+    try:
+        # timeout 10 секунд, чтобы скрипт не завис намертво
+        async with session.get(url, timeout=10) as response:
+            if response.status == 200:
+                return f"✅ {url}: 200"
+            return f"❌ {url}: {response.status}"
+    except Exception as e:
+        return f"💥 {url}: Error ({type(e).__name__})"
+
+
+async def send_telegram_report(session: aiohttp.ClientSession, text: str) -> None:
+    """Отправляет итоговый отчет в Телеграм."""
+    api_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = {"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"}
+    try:
+        async with session.post(api_url, json=payload) as response:
+            if response.status != 200:
+                print(f"Failed to send TG message: {await response.text()}")
+    except Exception as e:
+        print(f"Telegram sending error: {e}")
+
+
+async def main() -> None:
+    if not os.path.exists(URLS_FILE):
+        print(f"Error: {URLS_FILE} not found.")
+        return
+
+    with open(URLS_FILE, "r", encoding="utf-8") as f:
+        urls = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+    if not urls:
+        print("No URLs to check.")
+        return
+
+    # Инициализируем сессию с пулом соединений
+    async with aiohttp.ClientSession() as session:
+        tasks = [check_url(session, url) for url in urls]
+        results = await asyncio.gather(*tasks)
+
+        # Формируем отчет
+        report_lines = ["<b>📊 Отчет о проверке ссылок:</b>\n"]
+        report_lines.extend(results)
+        report = "\n".join(report_lines)
+
+        # Telegram лимит на одно сообщение — 4096 символов.
+        # Если 100 ссылок не влезут, можно разбить, но для 100 строк должно хватить.
+        await send_telegram_report(session, report[:4000])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

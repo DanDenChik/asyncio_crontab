@@ -1,0 +1,71 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "**" ]
+
+jobs:
+  lint:
+    name: Lint and Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff mypy vulture -r requirements.txt
+
+      - name: Run Ruff
+        run: ruff check .
+
+      - name: Run Mypy
+        run: mypy .
+
+      - name: Run Vulture
+        run: vulture .
+
+  deploy:
+    name: Deploy to VPS
+    needs: lint
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Install SSH Key
+        uses: shimataro/ssh-key-action@v2
+        with:
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          known_hosts: 'unimportant'
+          if_key_exists: replace
+
+      - name: Adding Known Hosts
+        run: ssh-keyscan -H ${{ secrets.VPS_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Deploy with rsync
+        run: |
+          # Создаем папку для проекта на сервере, если её нет
+          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} "mkdir -p /opt/url_monitor"
+          # Синхронизируем файлы (исключая папки гита и окружения)
+          rsync -avz --exclude '.git*' --exclude '__pycache__' ./ ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/opt/url_monitor/
+
+      - name: Setup Environment and Cron on VPS
+        run: |
+          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'EOF'
+            cd /opt/url_monitor
+            # Создаем venv, если его нет, и ставим зависимости
+            python3 -m venv venv
+            ./venv/bin/pip install -r requirements.txt
+            
+            # Прописываем задачу в crontab (заменяем старую, если была, чтобы не дублировать)
+            # ВАЖНО: Не забудьте прописать переменные окружения прямо в cron, иначе скрипт их не увидит!
+            (crontab -l 2>/dev/null | grep -v "monitor.py"; echo "*/5 * * * * cd /opt/url_monitor && TELEGRAM_TOKEN='YOUR_BOT_TOKEN' TELEGRAM_CHAT_ID='YOUR_CHAT_ID' ./venv/bin/python monitor.py >> monitor.log 2>&1") | crontab -
+          EOF
